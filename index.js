@@ -4,6 +4,8 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import OpenAI from 'openai';
 import { emitKeypressEvents } from 'node:readline';
+import { PassThrough } from 'node:stream';
+import { createBracketedPasteProcessor } from './paste-input.js';
 import { fileChangeTracker, toolsImplementations } from './tools/index.js';
 import { renderMarkdown } from './renderer.js';
 import { formatUsage } from './usage.js';
@@ -11,8 +13,6 @@ import { UsageStore } from './usage-store.js';
 import { filesToInput } from './attachments.js';
 import { executeToolCallsSequentially, processToolResults, removeSentImages, requiresChromeProfileConsent } from './tools/agent-tool-flow.js';
 import { startKeepAwake } from './keep-awake.js';
-import { ensureLayaServerStarted, stopLayaServer } from './laya/server-manager.js';
-import { formatLayaResult } from './laya/format-result.js';
 import { formatReviewFeedback, reviewGoal } from './goal-review.js';
 import { compactConversation, getContextWindowTokens, getMaxRequestTokens, MAX_OUTPUT_TOKENS, shouldCompactConversation } from './conversation-compaction.js';
 import { getAvailableToolSchema, McpToolManager, startMiniAgentMcpServer } from './tools/mcp.js';
@@ -33,8 +33,14 @@ const initialPrompt = promptFlagIndex >= 0 ? args[promptFlagIndex + 1] : args.fi
 
 let openai;
 let mcpManager;
-const MODELS = { luna: 'gpt-6-luna', terra: 'gpt-5.6-terra', sol: 'gpt-6.1-sol', astra: 'gpt-6-astra' };
-const LEGACY_MODEL_IDS = { 'gpt-6-sol': MODELS.sol };
+const MODELS = { luna: 'gpt-6-luna', terra: 'gpt-6.1-terra', sol: 'gpt-6.2-sol', astra: 'gpt-6.2-astra' };
+const LEGACY_MODEL_IDS = {
+  'gpt-5.6-luna': MODELS.luna,
+  'gpt-5.6-terra': MODELS.terra,
+  'gpt-6-sol': MODELS.sol,
+  'gpt-6.1-sol': MODELS.sol,
+  'gpt-6-astra': MODELS.astra,
+};
 let currentModel = MODELS.luna;
 let inputReader;
 const pendingAttachments = [];
@@ -47,12 +53,11 @@ const currentToolsSchema = () => getAvailableToolSchema(mcpManager?.tools || [])
 const conversationHistory = [{ role: 'system', content: `Eres un asistente CLI de desarrollo de software autónomo.
 Puedes explorar, leer y modificar archivos, ejecutar comandos seguros y consultar Git. También puedes usar Chromium como una computadora visual: browser_navigate abre páginas; computer_screenshot captura el viewport y computer_click, computer_type, computer_keypress, computer_scroll y computer_move permiten interactuar con coordenadas sin autorización por acción. Revisa capturas después de acciones relevantes. Esta automatización opera dentro de Chromium y no controla otras aplicaciones del escritorio. El control del escritorio real usa herramientas desktop_* y funciona automáticamente; solo requiere los permisos propios del sistema operativo cuando corresponda.
 ${process.platform === 'win32' ? 'En Windows, inspecciona primero la ventana activa con desktop_inspect y usa desktop_click_element para controles accesibles; reserva la captura para controles no expuestos, resultados ambiguos o cuando necesites comprobar visualmente el estado. UI Automation puede devolver un árbol incompleto.' : ''}
-Para clasificaciones, enrutamiento, señales binarias o puntuaciones estructuradas sobre texto, usa laya_predict: es un decisor local rápido, no un generador de texto. Pasa en state el texto y contexto pertinente; formula preguntas concretas y agrupa preguntas independientes. Usa choice con 2-20 opciones claras y una categoría residual si procede, score para niveles ordenados y noul para sí/no. Interpreta respuestas/probabilidades sin inventar explicaciones ni asumir que la confianza garantiza acierto; valida decisiones de alto impacto y reserva el modelo principal para razonamiento o texto abierto. El servidor local se configura con LAYA_SERVER_URL (por defecto http://127.0.0.1:18765) y la CLI lo inicia y detiene automáticamente junto con el agente; si no está disponible, informa del error de inicio sin inventar respuestas.
 Trabaja de forma autónoma y actúa directamente para cumplir la tarea: no pidas confirmación verbal antes de usar herramientas ni preguntes si el usuario quiere que realices una acción que ya está incluida en su solicitud. La CLI gestiona las confirmaciones de herramientas cuando sean necesarias.
 Solo detente y solicita confirmación explícita antes de acciones claramente destructivas, irreversibles o de riesgo excepcional, como borrar datos importantes, destruir el repositorio o ejecutar comandos con efectos masivos; no trates las modificaciones normales del proyecto como acciones destructivas.
 Si una herramienta devuelve una operación rechazada, explica el motivo y continúa con una alternativa segura cuando sea posible.
 Aprovecha la ejecución paralela de herramientas cuando sea posible.
-Usa las herramientas MCP con nombres mcp__servidor__herramienta cuando sean adecuadas; sus descripciones incluyen el servidor. Las integraciones web y de navegación de Mini Agent se ofrecen a través del servidor MCP mini_agent; conserva como herramientas directas las operaciones de archivos, Git, comandos, Laya y control del escritorio que no estén publicadas por MCP. Consulta las herramientas MCP descubiertas en cada sesión y no inventes nombres ni parámetros.
+Usa las herramientas MCP con nombres mcp__servidor__herramienta cuando sean adecuadas; sus descripciones incluyen el servidor. Las integraciones web y de navegación de Mini Agent se ofrecen a través del servidor MCP mini_agent; conserva como herramientas directas las operaciones de archivos, Git, comandos y control del escritorio que no estén publicadas por MCP. Consulta las herramientas MCP descubiertas en cada sesión y no inventes nombres ni parámetros.
 Cuando completes una tarea del plan.txt, actualiza su casilla a [x] en la misma operación y confirma qué tarea se completó. No marques tareas parcialmente realizadas.` }];
 
 const color = (code, text) => NO_COLOR ? text : `\x1b[${code}m${text}\x1b[0m`;
@@ -421,10 +426,6 @@ async function processUserTaskWithoutKeepAwake() {
             : toolsImplementations[toolCall.name]
               ? await toolsImplementations[toolCall.name](toolArgs, { signal: toolController.signal })
               : JSON.stringify({ error: `Herramienta ${toolCall.name} no implementada.` });
-      if (originalToolName === 'laya_predict') {
-        const summary = formatLayaResult(result);
-        if (summary) console.log(`${color('36', '\n📊 Resultado de Laya:')}\n${summary}\n`);
-      }
       renderToolBanner(toolCall.name, toolArgs, 'END');
       return { type: 'function_call_output', call_id: toolCall.call_id, output: result };
     });
@@ -484,10 +485,10 @@ const COMMAND_COMPLETIONS = [
 
 const COMMAND_ARGUMENTS = {
   '/model': [
-    { value: 'luna', description: 'Modelo Luna' },
-    { value: 'terra', description: 'Modelo Terra' },
-    { value: 'sol', description: 'Modelo Sol' },
-    { value: 'astra', description: 'Modelo Astra' },
+    { value: 'luna', description: 'GPT-6 Luna' },
+    { value: 'terra', description: 'GPT-6.1 Terra' },
+    { value: 'sol', description: 'GPT-6.2 Sol' },
+    { value: 'astra', description: 'GPT-6.2 Astra' },
   ],
   '/usage': [
     { value: 'today', description: 'Uso de hoy' },
@@ -524,32 +525,23 @@ function getCommandSuggestions(line) {
     .map(({ value }) => `${command} ${value}`);
 }
 
-const BRACKETED_PASTE_START = '\x1b[200~';
-const BRACKETED_PASTE_END = '\x1b[201~';
 
-function unwrapBracketedPaste(value) {
-  const text = String(value ?? '');
-  const start = text.indexOf(BRACKETED_PASTE_START);
-  if (start < 0) return null;
-  const contentStart = start + BRACKETED_PASTE_START.length;
-  const end = text.indexOf(BRACKETED_PASTE_END, contentStart);
-  if (end < 0) return null;
-  return text.slice(contentStart, end).replace(/\r\n?/g, '\n');
-}
-
-function printPasteNotice(text) {
-  const lineCount = text ? text.split('\n').length : 0;
-  console.log(color('90', `📋 Se han pegado ${lineCount} ${lineCount === 1 ? 'línea' : 'líneas'}. Escribe ahora las instrucciones para este contenido.`));
-}
-
-function combinePasteWithInstruction(pasted, instruction) {
-  return `${instruction}\n\n--- Contenido pegado (${pasted.split('\n').length} ${pasted.split('\n').length === 1 ? 'línea' : 'líneas'}) ---\n${pasted}\n--- Fin del contenido pegado ---`;
+function formatPasteForAgent(text) {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const content = normalized.replace(/\n+$/, '');
+  const lineCount = content ? content.split('\n').length : 0;
+  return `\n\n--- Contenido pegado (${lineCount} ${lineCount === 1 ? 'línea' : 'líneas'}) ---\n${content}\n--- Fin del contenido pegado ---\n\n`;
 }
 
 function createInput() {
   let rl;
-  let multilineBuffer = '';
+  let inputStream;
+  let pasteProcessor;
+  let stdinDataHandler;
+  let stdinEndHandler;
+  let originalRawMode;
   let bracketedPasteEnabled = false;
+  const pasteBlocks = [];
   const completer = (line) => {
     const suggestions = getCommandSuggestions(line);
     if (!suggestions.length) return [[], line];
@@ -560,12 +552,35 @@ function createInput() {
   return {
     async init() {
       const readline = await import('node:readline/promises');
-      emitKeypressEvents(process.stdin);
-      rl = readline.createInterface({ input: process.stdin, output: process.stdout, completer });
-      // Activa el modo bracketed paste en terminales compatibles. Así el
-      // terminal envía el bloque completo entre marcadores, en vez de tratar
-      // cada salto de línea pegado como un Enter independiente.
-      if (process.stdin.isTTY && process.stdout.isTTY) {
+      const interactiveTerminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      inputStream = process.stdin;
+      if (interactiveTerminal) {
+        inputStream = new PassThrough();
+        inputStream.isTTY = true;
+        inputStream.setRawMode = (mode) => process.stdin.setRawMode(mode);
+        // Keep readline in terminal mode while raw stdin is bridged through a
+        // stream that strips bracketed-paste newlines before readline sees them.
+        process.stdin.setEncoding('utf8');
+        originalRawMode = process.stdin.isRaw;
+        pasteProcessor = createBracketedPasteProcessor({
+          write: (text) => inputStream.write(text),
+          onPaste: (text) => {
+            const normalized = text.replace(/\r\n?/g, '\n');
+            const content = normalized.replace(/\n+$/, '');
+            const lineCount = content ? content.split('\n').length : 0;
+            const marker = `[${lineCount} ${lineCount === 1 ? 'línea' : 'líneas'} pegadas]`;
+            pasteBlocks.push({ marker, content });
+            inputStream.write(marker);
+          },
+        });
+        stdinDataHandler = (chunk) => pasteProcessor.push(chunk);
+        stdinEndHandler = () => { pasteProcessor.end(); inputStream.end(); };
+        process.stdin.on('data', stdinDataHandler);
+        process.stdin.once('end', stdinEndHandler);
+      }
+      emitKeypressEvents(inputStream);
+      rl = readline.createInterface({ input: inputStream, output: process.stdout, completer, terminal: interactiveTerminal });
+      if (interactiveTerminal) {
         process.stdout.write('\x1b[?2004h');
         bracketedPasteEnabled = true;
       }
@@ -580,7 +595,7 @@ function createInput() {
       const onKeypress = (_text, key) => {
         if (started || key?.name !== 'escape') return;
         started = true;
-        process.stdin.removeListener('keypress', onKeypress);
+        inputStream.removeListener('keypress', onKeypress);
         resolveTriggered();
         console.log(color('90', '\\n⏹️  Cancelando la respuesta actual. Escribe tu mensaje:'));
         (async () => {
@@ -589,52 +604,49 @@ function createInput() {
           resolveMessage(text.trim());
         })().catch((error) => resolveMessage(`No se pudo leer el mensaje del usuario: ${error.message}`));
       };
-      process.stdin.on('keypress', onKeypress);
+      inputStream.on('keypress', onKeypress);
       return {
         triggered,
         message,
-        dispose() { process.stdin.removeListener('keypress', onKeypress); },
+        dispose() { inputStream.removeListener('keypress', onKeypress); },
       };
     },
-    async question(prompt, { pasteAsContext = false } = {}) {
-      const firstLine = await rl.question(prompt);
-      let pasted = unwrapBracketedPaste(firstLine);
-      let wasPaste = pasted !== null;
-      // Node readline normalmente quita los marcadores de pegado al entregar la
-      // línea, pero conserva el salto de línea. En ese caso sigue siendo un
-      // pegado válido aunque ya no podamos ver los marcadores.
-      if (pasted === null && firstLine.includes('\n')) {
-        pasted = firstLine.replace(/\r\n?/g, '\n');
-        wasPaste = true;
-      }
-      if (wasPaste && pasteAsContext) {
-        printPasteNotice(pasted);
-        // No devolvemos el pegado como una orden: esperamos una instrucción
-        // explícita. Así pegar código, logs o un plan nunca dispara al agente
-        // accidentalmente.
-        let instruction;
-        do {
-          instruction = await rl.question(color('1;34', '> Instrucciones sobre lo pegado: '));
-        } while (!instruction.trim());
-        return combinePasteWithInstruction(pasted, instruction.trim());
-      }
-      if (wasPaste) return pasted;
-      if (!firstLine.includes('```') && !firstLine.endsWith('\\')) return firstLine;
+    async question(prompt) {
+      const readLine = async (linePrompt) => {
+        const firstPaste = pasteBlocks.length;
+        let line = await rl.question(linePrompt);
+        const blocks = pasteBlocks.slice(firstPaste);
+        for (const { marker, content } of blocks) {
+          const markerIndex = line.indexOf(marker);
+          if (markerIndex >= 0) {
+            line = `${line.slice(0, markerIndex)}${formatPasteForAgent(content)}${line.slice(markerIndex + marker.length)}`;
+          }
+        }
+        pasteBlocks.splice(firstPaste);
+        return { line, hadPaste: blocks.length > 0 };
+      };
 
-      multilineBuffer = firstLine.endsWith('\\') ? firstLine.slice(0, -1) : firstLine;
+      const first = await readLine(prompt);
+      if (first.hadPaste || (!first.line.includes('```') && !first.line.endsWith('\\'))) return first.line;
+
+      let multilineBuffer = first.line.endsWith('\\') ? first.line.slice(0, -1) : first.line;
       let inFence = (multilineBuffer.match(/```/g) || []).length % 2 === 1;
-      let continued = firstLine.endsWith('\\');
+      let continued = first.line.endsWith('\\');
       while (inFence || continued) {
-        const nextLine = await rl.question(color('90', '… '));
-        continued = nextLine.endsWith('\\');
-        multilineBuffer += `\\n${continued ? nextLine.slice(0, -1) : nextLine}`;
+        const next = await readLine(color('90', '… '));
+        continued = next.line.endsWith('\\');
+        multilineBuffer += `\\n${continued ? next.line.slice(0, -1) : next.line}`;
         inFence = (multilineBuffer.match(/```/g) || []).length % 2 === 1;
       }
       return multilineBuffer;
     },
     close() {
       if (bracketedPasteEnabled) process.stdout.write('\x1b[?2004l');
+      if (stdinDataHandler) process.stdin.removeListener('data', stdinDataHandler);
+      if (stdinEndHandler) process.stdin.removeListener('end', stdinEndHandler);
       rl?.close();
+      if (originalRawMode !== undefined && process.stdin.isTTY) process.stdin.setRawMode(originalRawMode);
+      if (inputStream !== process.stdin) inputStream?.destroy();
     },
   };
 }
@@ -649,14 +661,12 @@ async function startAgentCLI() {
       for (const error of mcpStatus.errors) console.error(color('33', `Aviso MCP: ${error}`));
     }
     console.log(color('90', `MCP conectados: ${mcpStatus.connected.join(', ') || 'ninguno'}. Configuración: ${mcpStatus.configPath}`));
-    try { await ensureLayaServerStarted(); }
-    catch (error) { console.error(color('33', `Aviso: no se pudo iniciar Laya local: ${error.message}`)); }
     openai = new OpenAI({ apiKey: await setupApiKey() });
     if (!initialPrompt) printWelcome();
     if (initialPrompt) { await addUserMessage(initialPrompt); await processUserTask(); markInteraction(); return; }
     while (true) {
       printCostSummary();
-      const userInput = (await inputReader.question(color('1;34', '> '), { pasteAsContext: true })).trim();
+      const userInput = (await inputReader.question(color('1;34', '> '))).trim();
       if (!userInput) continue;
       if (['/exit', '/quit', '/salir'].includes(userInput.toLowerCase())) break;
       if (userInput.startsWith('/')) await handleCommand(userInput);
@@ -664,7 +674,7 @@ async function startAgentCLI() {
       markInteraction();
     }
   } catch (error) { console.error(color('31', `Error: ${error.message}`)); }
-  finally { await mcpManager?.close(); await stopLayaServer(); inputReader.close(); }
+  finally { await mcpManager?.close(); inputReader.close(); }
 }
 
 if (hasFlag('--mcp-server')) {

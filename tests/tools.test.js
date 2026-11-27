@@ -16,6 +16,18 @@ test('glob encuentra patrones recursivos', async () => {
   assert.ok(result.matches.includes('agent.js'));
 });
 
+test('glob limita resultados durante el recorrido y poda prefijos literales', async () => {
+  const result = parse(await toolsImplementations.glob({ pattern: 'tools/*.js', max_results: 1 }));
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.truncated, true);
+  assert.ok(result.matches[0].startsWith('tools/'));
+  assert.ok(result.matches[0].endsWith('.js'));
+
+  const scoped = parse(await toolsImplementations.glob({ pattern: 'tools/*.js', search_dir: 'tools', max_results: 1 }));
+  assert.equal(scoped.matches.length, 1);
+  assert.equal(scoped.truncated, true);
+});
+
 test('grep convierte regex inválida en búsqueda literal', async () => {
   const result = parse(await toolsImplementations.grep({ query: '[Plan', file_pattern: 'plan.txt' }));
   assert.ok(result.matches.length > 0 || result.total_matches === 0);

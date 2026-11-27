@@ -5,7 +5,6 @@ Agente CLI autónomo para explorar, modificar y ejecutar tareas seguras dentro d
 ## Requisitos
 
 - Node.js 18 o posterior.
-- Python 3.10 o posterior y pip (Laya y sus dependencias se instalan automáticamente durante `npm install`).
 - Una API key de OpenAI.
 - Git opcional para las herramientas de control de versiones.
 
@@ -77,15 +76,15 @@ Opciones disponibles:
 - `--yes` o `-y`: alias heredado; mantiene el modo sin confirmaciones para escrituras habituales. No omite la autorización del perfil real de Chrome.
 - `--allow-chrome-profile`: autoriza explícitamente el acceso al perfil real de Chrome durante esta ejecución. Sin esta opción, se pide consentimiento interactivo; en modo no interactivo el acceso se rechaza.
 
-La CLI limita por defecto cada solicitud a un máximo preventivo de 160.000 tokens (incluida una reserva de hasta 8.000 tokens de salida) y compacta el historial al acercarse al 80 % del presupuesto de entrada, o al 75 % de la ventana de contexto del modelo si ese umbral es menor. Esto evita enviar prompts desmesurados como el de 254.050 tokens que puede superar un límite TPM de 200.000. La compactación conserva literalmente el mensaje más reciente del usuario y resume el historial anterior; si el contenido actual por sí solo excede el presupuesto, la CLI detiene la solicitud en vez de enviarla sin límite. Como la cuota TPM es compartida y por minuto, otras solicitudes de la organización pueden consumirla y ningún límite local garantiza evitar todos los 429. Ajusta el máximo con `MINI_AGENT_MAX_REQUEST_TOKENS` solo si el límite de tu organización lo permite. Las ventanas predeterminadas son 1.000.000 tokens para `gpt-6-luna` y `gpt-6-astra`, 1.050.000 para `gpt-6.1-sol` y 400.000 para `gpt-5.6-terra`. Puedes declarar otras capacidades con `MINI_AGENT_CONTEXT_WINDOWS`, un objeto JSON cuyas claves son los identificadores de modelo y cuyos valores son sus ventanas en tokens, por ejemplo `{"gpt-6-luna":1000000,"gpt-5.6-terra":200000}`. `MINI_AGENT_CONTEXT_WINDOW_TOKENS` fuerza una capacidad global y `MINI_AGENT_COMPACT_MODEL` permite elegir otro modelo de compactación.
+La CLI limita por defecto cada solicitud a un máximo preventivo de 900.000 tokens (incluida una reserva de hasta 8.000 tokens de salida) y compacta el historial al acercarse al 80 % del presupuesto de entrada, o al 75 % de la ventana de contexto del modelo si ese umbral es menor. Esto evita enviar prompts desmesurados como el de 254.050 tokens que puede superar un límite TPM de 200.000. La compactación conserva literalmente el mensaje más reciente del usuario y resume el historial anterior; si el contenido actual por sí solo excede el presupuesto, la CLI detiene la solicitud en vez de enviarla sin límite. Como la cuota TPM es compartida y por minuto, otras solicitudes de la organización pueden consumirla y ningún límite local garantiza evitar todos los 429. Ajusta el máximo con `MINI_AGENT_MAX_REQUEST_TOKENS` solo si el límite de tu organización lo permite. Las ventanas predeterminadas son 1.050.000 tokens para `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol` y `gpt-6.2-astra`. Puedes declarar otras capacidades con `MINI_AGENT_CONTEXT_WINDOWS`, un objeto JSON cuyas claves son los identificadores de modelo y cuyos valores son sus ventanas en tokens, por ejemplo `{"gpt-6-luna":1050000,"gpt-6.1-terra":200000}`. `MINI_AGENT_CONTEXT_WINDOW_TOKENS` fuerza una capacidad global y `MINI_AGENT_COMPACT_MODEL` permite elegir otro modelo de compactación.
 
 ## Comandos interactivos
 
 - `/help`: muestra la ayuda.
 - `/goal [on|off]`: activa o desactiva la revisión automática e independiente de los cambios (activada por defecto). Al terminar una tarea con archivos modificados, un revisor comprueba la evidencia; si encuentra problemas, los devuelve al agente principal para corregirlos. Hay hasta tres rondas de corrección. Si el revisor falla o persisten problemas, el CLI indica que el cambio queda sin verificar. Define `MINI_AGENT_REVIEW_MODEL` para usar otro modelo en la revisión; por defecto usa el modelo actual.
-- `/model [luna|terra|sol|astra]`: consulta o cambia el modelo. Los modelos nuevos están disponibles como `luna` (`gpt-6-luna`) y `sol` (`gpt-6.1-sol`); Luna es el modelo predeterminado del proyecto. `sol` usa GPT-6.1 Sol ($2/1M tokens de entrada, $10/1M de salida según la documentación de OpenAI). `astra` usa `gpt-6-astra` ($10/1M tokens de entrada, $50/1M de salida).
+- `/model [luna|terra|sol|astra]`: consulta o cambia entre una variante por familia: `luna` → `gpt-6-luna` (predeterminado), `terra` → `gpt-6.1-terra`, `sol` → `gpt-6.2-sol` y `astra` → `gpt-6.2-astra`. Se retiraron las opciones antiguas 5.6 y las versiones anteriores de Sol/Astra. Al cargar sesiones guardadas, los identificadores antiguos se migran a la variante actual de su familia.
 
-Los identificadores, la ventana de contexto y los precios de GPT-6.1 Sol se contrastaron con la [documentación oficial del modelo](https://developers.openai.com/api/docs/models/gpt-6.1-sol). El precio estándar publicado para GPT-6.1 Sol es $2/$10 por millón de tokens (entrada/salida); `/usage` muestra estimaciones simplificadas y no incluye tarifas especiales, caché ni recargos.
+Los identificadores, ventanas de contexto y precios se contrastaron con la documentación oficial: [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) y [GPT-6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra). Precios estándar por millón de tokens (entrada/salida): Luna $0,10/$0,50; Terra $1/$5; Sol $2/$10; Astra $8/$40. `/usage` muestra estimaciones simplificadas y no contempla caché, tarifas especiales ni recargos.
 - `/usage [today|month|modelo]`: consulta tokens, costes y errores registrados en SQLite.
 - `/attach <archivo> [archivo2]`: adjunta imágenes PNG/JPG/WEBP o PDF del dispositivo al siguiente mensaje. Los archivos se codifican como `input_image` o `input_file` siguiendo Responses API y no se copian al proyecto.
 
@@ -95,7 +94,7 @@ Las herramientas `desktop_*` actúan sobre la pantalla real y otras aplicaciones
 
 ### MCP y servidores externos
 
-La CLI inicia un servidor MCP local por stdio junto con el agente, descubre sus herramientas con el SDK oficial y las presenta al modelo como funciones `mcp__servidor__herramienta`. Las herramientas web y de Puppeteer de Mini Agent se exponen así; archivos, Git, comandos seguros, Laya, `desktop_*` y el control visual `computer_*` permanecen como tools nativas porque necesitan las políticas y el flujo local de la CLI. Las capturas MCP se convierten en imágenes para el modelo, no en base64 dentro del texto.
+La CLI inicia un servidor MCP local por stdio junto con el agente, descubre sus herramientas con el SDK oficial y las presenta al modelo como funciones `mcp__servidor__herramienta`. Las herramientas web y de Puppeteer de Mini Agent se exponen así; archivos, Git, comandos seguros, `desktop_*` y el control visual `computer_*` permanecen como tools nativas porque necesitan las políticas y el flujo local de la CLI. Las capturas MCP se convierten en imágenes para el modelo, no en base64 dentro del texto.
 
 Para compartir las integraciones web/navegador con otra aplicación MCP, configura un servidor `stdio` con el comando `node` y el archivo `tools/mcp-server.js` de esta instalación; también puedes ejecutarlo manualmente con `npm run mcp`. El servidor exporta las herramientas MCP de búsqueda web y navegador; por seguridad, las instancias MCP independientes solo usan perfiles aislados y rechazan `use_user_profile: true`. En la CLI integrada se conserva la confirmación separada para el perfil real de Chrome.
 
@@ -117,14 +116,6 @@ Cada entrada admite `command`, `args`, `cwd` y un mapa opcional `env`; se inicia
 ### Optimización de nut.js
 
 Las operaciones de escritorio `desktop_*` utilizan nut.js: velocidad del puntero `3000 px/s`, sin pausa entre operaciones del ratón y escritura con `10 ms` entre teclas para conservar fiabilidad. En Windows, `desktop_inspect` y `desktop_click_element` añaden la capa UI Automation; los clics semánticos usan `InvokePattern` cuando está disponible y nut.js como alternativa por coordenadas. `desktop_sequence` agrupa hasta 25 movimientos, clics, atajos, escritura o scroll en una sola llamada, reduciendo rondas agente/herramienta durante navegación repetitiva. Puedes ajustar las preferencias con `MINI_AGENT_NUT_MOUSE_SPEED` (100–20 000), `MINI_AGENT_NUT_MOUSE_DELAY_MS` (0–1000) y `MINI_AGENT_NUT_KEYBOARD_DELAY_MS` (0–1000); si el destino pierde teclas, incrementa la pausa del teclado. La documentación consultada describe estas opciones y la búsqueda por región, que es más rápida que buscar toda la pantalla: [configuración](https://nutjs.dev/docs/configuration), [control de ratón](https://nutjs.dev/docs/mouse), [teclado](https://nutjs.dev/docs/keyboard) y [pantalla/regiones](https://nutjs.dev/docs/screen).
-
-### Modelo local Laya
-
-La herramienta `laya_predict` usa el servidor incluido en `laya/laya_server.py` (`POST /predict` en `http://127.0.0.1:18765`). Al ejecutar `npm install`, un hook de Node detecta Python e instala `laya==0.3.20` con pip; si no puede instalarlo en el Python elegido, intenta un entorno aislado en `~/.mini-agent/laya-venv`. La CLI inicia el servidor al arrancar y lo detiene al salir; no hace falta iniciar un proceso Python a mano. Si el puerto predeterminado ya está ocupado por el servidor antiguo, inicia el incluido en un puerto local libre. La primera inferencia puede tardar mientras Laya carga o descarga sus checkpoints. Después de cada llamada, la CLI muestra las respuestas, las distribuciones de probabilidad como porcentajes, las puntuaciones ordinales, la confianza calibrada/no calibrada y los datos de enrutamiento/uso que devuelva Laya. No requiere una API key para el propio modelo local. Opcionalmente define `LAYA_PYTHON` para elegir el ejecutable de Python o `LAYA_SERVER_URL` para cambiar el servidor (solo `localhost`, `127.0.0.1` o `::1`).
-
-Laya no es un chat/LLM generativo: responde preguntas tipadas y puede contestar varias sobre el mismo `state` en una sola llamada. Usa `choice` para elegir entre 2-20 categorías definidas claramente (añade una opción residual, como `otro`, si tiene sentido), `score` para una escala ordinal descrita de menor a mayor, y `noul` para una pregunta sí/no cuya respuesta positiva esté definida explícitamente. El agente recibe las respuestas y probabilidades del modelo; debe tratarlo como una señal rápida, no como certeza ni como fuente de explicaciones. Para tareas abiertas, razonamiento extenso o decisiones de alto impacto, utiliza el modelo principal y valida la evidencia.
-
-Ejemplo de intención: clasificar un ticket en soporte/facturación/otro y puntuar su urgencia en la misma llamada, pasando el texto del ticket como `state`. El `Router` de Laya selecciona automáticamente el checkpoint según el idioma. Documentación del proyecto Laya: <https://github.com/NandhaKishorM/laya> y <https://pypi.org/project/laya/>.
 
 Mientras el agente está procesando una respuesta o esperando resultados de herramientas, pulsa `Esc` para descartarla y enviar un nuevo mensaje dentro de la conversación. Si había herramientas en ejecución, la conversación recibe una salida indicando que la ejecución fue cancelada y el mensaje escrito después de `Esc`.
 
@@ -163,7 +154,7 @@ La CLI muestra `…` mientras espera las líneas restantes y conserva los saltos
 Las herramientas están separadas para facilitar su mantenimiento:
 
 - `tools/files.js`: lectura y escritura de archivos.
-- `tools/search.js`: `glob` y `grep`.
+- `tools/search.js`: `glob` y `grep`; `glob` recorre en streaming, poda prefijos literales y se detiene al llegar al límite de resultados.
 - `tools/commands.js`: ejecución segura sin shell.
 - `tools/command-runner.js`: ejecutor compartido con fallback transparente a `spawn` cuando el lanzamiento con `execFile` falla por problemas del sistema.
 - `tools/git.js`: estado, diferencias, historial, commits y ramas.
@@ -172,8 +163,6 @@ Las herramientas están separadas para facilitar su mantenimiento:
 - `tools/mcp.js` y `tools/mcp-server.js`: servidor MCP stdio propio, descubrimiento/llamadas MCP locales y conexión a servidores MCP externos configurados.
 - `tools/desktop.js`: control nut.js del escritorio, incluidas secuencias agrupadas para automatización más rápida.
 - `tools/windows-uia.js`: inspección UI Automation y clics semánticos disponibles solo en Windows.
-- `laya/`: servidor HTTP local de Laya y requisitos Python; `laya/server-manager.js` inicia y detiene el proceso junto con la CLI.
-- `scripts/install-laya.js`: instala/verifica el paquete Python Laya durante `npm install`.
 - `attachments.js`: convierte imágenes y PDF locales en `input_image`/`input_file` de Responses API.
 - `request_files`: herramienta de solo lectura que permite al agente solicitar hasta cinco archivos del proyecto; se validan la ruta y el tamaño y se entregan al modelo como `input_file`/`input_image` con Data URL base64.
 - `keep-awake.js`: evita temporalmente el reposo mientras el agente procesa una tarea, sin cambiar la configuración permanente de energía.

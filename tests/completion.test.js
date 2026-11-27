@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 
 // index.js inicia la CLI al importarse; extraemos la función sin ejecutar la aplicación.
 const source = await (await import('node:fs/promises')).readFile(new URL('../index.js', import.meta.url), 'utf8');
-const functionSource = source.match(/function getCommandSuggestions\(line\) \{[\s\S]*?\n\}\n\nfunction createInput/)[0]
-  .replace(/\n\nfunction createInput[\s\S]*/, '');
+const functionSource = source.match(/function getCommandSuggestions\(line\) \{[\s\S]*?\n\}/)[0];
 const constantsSource = source.match(/const COMMAND_COMPLETIONS = \[[\s\S]*?const COMMAND_ARGUMENTS = \{[\s\S]*?\n\};/)[0];
 const getCommandSuggestions = Function(`${constantsSource}\n${functionSource}\nreturn getCommandSuggestions;`)();
 

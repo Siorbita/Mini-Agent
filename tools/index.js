@@ -6,12 +6,10 @@ import { webTools } from './web.js';
 import { browserTools } from './browser.js';
 import { desktopTools } from './desktop.js';
 import { windowsAutomationTools, windowsAutomationToolsSchema } from './windows-uia.js';
-import { layaTools, layaToolsSchema } from './laya.js';
-
 export { fileChangeTracker };
 const windowsOnlyTools = process.platform === 'win32' ? windowsAutomationTools : {};
 const windowsOnlySchemas = process.platform === 'win32' ? windowsAutomationToolsSchema : [];
-export const toolsImplementations = { ...fileTools, ...searchTools, ...commandTools, ...gitTools, ...webTools, ...browserTools, ...desktopTools, ...windowsOnlyTools, ...layaTools };
+export const toolsImplementations = { ...fileTools, ...searchTools, ...commandTools, ...gitTools, ...webTools, ...browserTools, ...desktopTools, ...windowsOnlyTools };
 // ./tools/index.js
 
 const stringProperty = (description) => ({ type: 'string', description });
@@ -31,13 +29,12 @@ const tool = (name, description, properties = {}) => ({
 });
 
 export const toolsSchema = [
-  ...layaToolsSchema,
   ...windowsOnlySchemas,
   tool('request_files', 'Solicita uno o varios archivos del proyecto y los adjunta al siguiente turno del modelo como base64. Solo lectura.', {
     paths: { type: 'array', minItems: 1, maxItems: 5, items: stringProperty('Ruta relativa dentro del proyecto') },
   }),
   tool('list_dir', 'Lista archivos y carpetas del proyecto.', { dir_path: stringProperty('Ruta relativa') }),
-  tool('glob', 'Busca archivos con patrones, incluyendo ** y *.', { pattern: stringProperty('Patrón'), search_dir: stringProperty('Directorio base'), max_results: { type: 'integer' } }),
+  tool('glob', 'Busca archivos con patrones, incluyendo ** y *. Recorre en streaming, poda prefijos de directorio literales y se detiene al alcanzar el límite.', { pattern: stringProperty('Patrón'), search_dir: stringProperty('Directorio base'), max_results: { type: 'integer' } }),
   tool('grep', 'Busca texto o expresiones regulares.', { query: stringProperty('Texto o expresión regular'), search_dir: stringProperty('Directorio'), file_pattern: stringProperty('Filtro'), max_results: { type: 'integer' }, context: { type: 'integer' } }),
   tool('read_file', 'Lee un archivo de texto.', { path: stringProperty('Ruta') }),
   tool('update_file', 'Modifica un archivo.', { path: stringProperty('Ruta'), old_string: stringProperty('Texto original'), new_string: stringProperty('Texto nuevo') }),

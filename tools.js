@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { runCommand } from './tools/command-runner.js';
+import { searchTools } from './tools/search.js';
 const PROJECT_ROOT = path.resolve(process.cwd());
 const IGNORED_DIRS = new Set(['node_modules', '.git', '.mini-agent']);
 const SENSITIVE_NAMES = new Set(['.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519']);
@@ -64,14 +65,7 @@ export const toolsImplementations = {
       return JSON.stringify({ path: dir_path, contents: entries.filter((entry) => !shouldIgnore(entry.name)).map((entry) => ({ name: entry.name, type: entry.isDirectory() ? 'directory' : 'file' })) });
     } catch (error) { return JSON.stringify({ error: error.message }); }
   },
-  glob: async ({ pattern, search_dir = '.', max_results = MAX_RESULTS }) => {
-    try {
-      const regex = wildcardRegex(pattern);
-      const limit = bounded(max_results);
-      const matches = (await getFiles(safePath(search_dir))).map((file) => path.relative(PROJECT_ROOT, file).replaceAll(path.sep, '/')).filter((file) => regex.test(file) || regex.test(path.basename(file)) || (String(pattern).startsWith('**/') && wildcardRegex(String(pattern).slice(3)).test(path.basename(file)))).slice(0, limit);
-      return JSON.stringify({ matches, count: matches.length, truncated: matches.length === limit });
-    } catch (error) { return JSON.stringify({ error: error.message }); }
-  },
+  glob: searchTools.glob,
   grep: async ({ query, search_dir = '.', file_pattern, max_results = MAX_RESULTS, context = 0 }) => {
     try {
       let searchRegex;
@@ -143,7 +137,7 @@ export const toolsSchema = [
   tool('list_dir', 'Lista archivos y carpetas del proyecto.', {
     dir_path: stringProperty('Ruta relativa'),
   }),
-  tool('glob', 'Busca archivos con patrones, incluyendo ** y *.', {
+  tool('glob', 'Busca archivos con patrones, incluyendo ** y *. Recorre en streaming, poda prefijos de directorio literales y se detiene al alcanzar el límite.', {
     pattern: stringProperty('Patrón'),
     search_dir: stringProperty('Directorio base'),
     max_results: { type: 'integer' },
